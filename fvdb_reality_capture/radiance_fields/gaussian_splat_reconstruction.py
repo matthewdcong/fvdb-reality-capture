@@ -45,6 +45,21 @@ _INIT_KNN_K = 4
 _INIT_MIN_POINTS = 2
 
 
+def _shutdown_dataloader_workers(dataloader: torch.utils.data.DataLoader) -> None:
+    """Shut down a persistent DataLoader iterator without waiting for garbage collection.
+
+    PyTorch does not expose a public shutdown method for persistent DataLoader
+    workers.  Leaving their cleanup to interpreter shutdown can prevent CLI
+    processes from terminating, especially after a long accelerator-backed run.
+    """
+    iterator = getattr(dataloader, "_iterator", None)
+    if iterator is None:
+        return
+
+    iterator._shutdown_workers()
+    dataloader._iterator = None
+
+
 def _collate_cached_sfm_batch(batch: list[dict[str, Any]]) -> dict[str, Any]:
     """Add a batch dimension to shared rasters without copying their storage.
 
@@ -1364,8 +1379,11 @@ class GaussianSplatReconstruction:
                 range(0, total_steps), initial=self._start_step, unit="steps", desc="Gaussian Splat Reconstruction"
             )
 
+        torch.cuda.cudart().cudaProfilerStart()
         for epoch in range(start_epoch, self.config.max_epochs):
             for minibatch in trainloader:
+                torch.cuda.nvtx.range_push(f"minibatch {minibatch['image_id']}")
+
                 # Camera pose optimization
                 image_ids: torch.Tensor | None = None
                 if self.pose_adjust_model is not None:
@@ -1591,6 +1609,7 @@ class GaussianSplatReconstruction:
                     reached_max_steps = True
                     break
 
+                torch.cuda.nvtx.range_pop()
 
             # Check if we've reached max_steps and break out of outer epoch loop
             if reached_max_steps:
@@ -1619,7 +1638,9 @@ class GaussianSplatReconstruction:
                     )
                     continue
                 self.eval(log_tag=log_tag + "_eval")
+        torch.cuda.cudart().cudaProfilerStop()
 
+        _shutdown_dataloader_workers(trainloader)
         self._logger.info("Training completed.")
 
     @torch.no_grad()
