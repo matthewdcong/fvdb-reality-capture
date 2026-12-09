@@ -195,15 +195,17 @@ class Reconstruct(BaseCommand):
         # Compute a list of crop bounding boxes for each chunk
         # Each bounding box is a tuple of the form (xmin, ymin, zmin, xmax, ymax, zmax)
         crops_bboxes = []
-        xmin, ymin, zmin = scene_points.min(axis=0)
-        xmax, ymax, zmax = scene_points.max(axis=0)
+        points_min = scene_points.min(axis=0)
+        points_max = scene_points.max(axis=0)
+        xmin, ymin, zmin = points_min
+        xmax, ymax, zmax = points_max
         chunk_size_x = (xmax - xmin) / nx
         chunk_size_y = (ymax - ymin) / ny
         chunk_size_z = (zmax - zmin) / nz
         # The margin must be large enough to survive rounding at the points' magnitude and precision (e.g. float32
         # ECEF coordinates), not just relative to the scene's extent.
-        extent = float(np.max(scene_points.max(axis=0) - scene_points.min(axis=0)))
-        magnitude = np.abs(scene_points).max().astype(scene_points.dtype)
+        extent = float(np.max(points_max - points_min))
+        magnitude = np.maximum(np.abs(points_min), np.abs(points_max)).max()
         pad = max(1e-6 * extent, 4.0 * float(np.spacing(magnitude)))
         for i, j, k in itertools.product(range(nx), range(ny), range(nz)):
             # Calculate the bounding box for the current chunk
